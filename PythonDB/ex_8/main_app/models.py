@@ -1,0 +1,172 @@
+from django.contrib.postgres.search import SearchVectorField
+import code
+from decimal import Decimal
+
+from django.db import models
+from django.core.validators import *
+from .validators import validate_name, validate_age
+
+# Create your models here.
+
+class Customer(models.Model):
+    name = models.CharField(max_length=100, validators=[validate_name])
+    age = models.PositiveIntegerField(validators=[validate_age])
+    email = models.EmailField(validators=[EmailValidator(message='Enter a valid email address')])
+    phone_number = models.CharField(max_length=13, validators=[RegexValidator(regex=r'^\+359\d{9}$', message="Phone number must start with '+359' followed by 9 digits")])
+    website_url = models.URLField(validators=[URLValidator(message='Enter a valid URL')])
+
+
+class BaseMedia(models.Model):
+    title = models.CharField(max_length=100)
+    description = models.TextField()
+    genre = models.CharField(max_length=50)
+    created_at = models.DateField(auto_now=True)
+    
+    class Meta:
+        abstract = True
+        ordering = ['-created_at', 'title']
+
+class Book(BaseMedia):
+    author = models.CharField(validators=[
+                                MaxLengthValidator(100),
+                                MinLengthValidator(5, message='"Author must be at least 5 characters long')
+    ])
+    isbn = models.CharField(validators=[
+                                MaxLengthValidator(20),
+                                MinLengthValidator(6, message='"ISBN must be at least 6 characters long')
+    ])
+
+    class Meta(BaseMedia.Meta):
+        verbose_name = 'Model Book'
+        verbose_name_plural = 'Model of type - Book'
+    
+class Movie(BaseMedia):
+    director = models.CharField(validators=[
+                                MaxLengthValidator(100),
+                                MinLengthValidator(8, message='"Director must be at least 8 characters long')
+    ])
+
+    class Meta(BaseMedia.Meta):
+        verbose_name = 'Model Movie'
+        verbose_name_plural = 'Model of type - Movie'
+
+class Music(BaseMedia):
+    artist = models.CharField(validators=[
+                                MaxLengthValidator(100),
+                                MinLengthValidator(9, message='"Artist must be at least 9 characters long')
+    ])
+
+    class Meta(BaseMedia.Meta):
+        verbose_name = 'Model Music'
+        verbose_name_plural = 'Model of type - Music'
+
+class Product(models.Model):
+    TAX_PRECENT: Decimal = Decimal('0.08')
+    WEIGHT_MULTIPLIER: Decimal = Decimal('2')
+    name = models.CharField(max_length=100)
+    price = models.DecimalField(max_digits=10, decimal_places=2)
+
+    def calculate_tax(self):
+        return self.price * self.TAX_PRECENT
+    
+    def calculate_shipping_cost(self, weight):
+        return self.WEIGHT_MULTIPLIER * weight
+    
+    def format_product_name(self):
+        return f"Product: {self.name}"
+    
+class DiscountedProduct(Product):
+    DISCOUNT_PERCENTAGE: Decimal = Decimal('0.2')
+    TAX_PRECENTAGE: Decimal = Decimal('0.05')
+    WEIGHT_MULTIPLY: Decimal = Decimal('1.5')
+    
+    class Meta:
+       proxy = True
+
+    def calculate_price_without_discount(self):
+        return self.price * (1 + self.DISCOUNT_PERCENTAGE)
+    
+    def calculate_tax(self):
+        return self.price * self.TAX_PRECENTAGE
+    
+    def calculate_shipping_cost(self, weight: Decimal):
+        return self.WEIGHT_MULTIPLY * weight
+
+    def format_product_name(self):
+        return f"Discounted Product: {self.name}"
+    
+class RechargeEnergyMixin:
+    def recharge_energy(self, amount: int):
+        self.energy = min(self.energy + amount, 100)
+        self.save()
+
+
+class Hero(RechargeEnergyMixin, models.Model):
+    REQUIRED_ENERGY: int = 0
+    name = models.CharField(max_length=100)
+    hero_title = models.CharField(max_length=100)
+    energy = models.PositiveIntegerField()
+
+    @property
+    def not_enough_energy_msg(self):
+        raise NotImplementedError
+
+    @property
+    def success_msg(self):
+        raise NotImplementedError
+
+    def use_ability(self):
+        if self.energy < self.REQUIRED_ENERGY:
+            return self.not_enough_energy_msg
+        
+        self.energy -= self.REQUIRED_ENERGY
+        if self.energy == 0:
+            self.energy = 1
+            
+        self.save()
+        return self.success_msg
+
+
+class SpiderHero(Hero):
+    REQUIRED_ENERGY: int = 80
+
+    class Meta:
+        proxy = True
+
+    @property
+    def not_enough_energy_msg(self):
+        return f"{self.name} as Spider Hero is out of web shooter fluid"
+
+    @property
+    def success_msg(self):
+        return f"{self.name} as Spider Hero swings from buildings using web shooters"
+
+    def swing_from_buildings(self):
+        return self.use_ability()
+
+
+class FlashHero(Hero):
+    REQUIRED_ENERGY: int = 65
+
+    class Meta:
+        proxy = True
+
+    @property
+    def not_enough_energy_msg(self):
+        return f"{self.name} as Flash Hero needs to recharge the speed force"
+
+    @property
+    def success_msg(self):
+        return f"{self.name} as Flash Hero runs at lightning speed, saving the day"
+
+    def run_at_super_speed(self):
+        return self.use_ability()
+    
+class Document(models.Model):
+    title = models.CharField(max_length=200)
+    content = models.TextField()
+    search_vector = SearchVectorField(null=True)
+    class Meta:
+        indexes = [
+            models.Index(fields=['search_vector'])
+        ]
